@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hospital Blood Bank ERP</title>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+
+const defaultUsers = {
+  admin: {password:'Shahdat78797431', role:'Admin'},
+  staff: {password:'staff123', role:'Staff'}
+};
+function getUsers(){
+  try{return JSON.parse(localStorage.getItem('bb_users')||JSON.stringify(defaultUsers))}
+  catch(e){return {...defaultUsers}}
+}
+function saveUsers(u){localStorage.setItem('bb_users',JSON.stringify(u))}
+function currentUser(){return localStorage.getItem('bb_current_user')||''}
+function currentRole(){return localStorage.getItem('bb_current_role')||''}
+function applyRoleAccess(){
+  const role=currentRole();
+  const nav=document.querySelectorAll('.nav button');
+  if(!role) return;
+  if(role==='Staff'){
+    if(nav[1]) nav[1].style.display='none';
+    const sb=document.getElementById('securityBtn'); if(sb) sb.style.display='none';
+  } else {
+    if(nav[1]) nav[1].style.display='';
+    const sb=document.getElementById('securityBtn'); if(sb) sb.style.display='';
+  }
+  const who=document.getElementById('loggedUser');
+  if(who) who.textContent=currentUser()+' ('+role+')';
+}
+function loginERP(){
+  const u=document.getElementById('loginUser').value.trim();
+  const p=document.getElementById('loginPass').value;
+  const users=getUsers();
+  if(users[u] && users[u].password===p){
+    localStorage.setItem('bb_login','yes');
+    localStorage.setItem('bb_current_user',u);
+    localStorage.setItem('bb_current_role',users[u].role);
+    document.getElementById('loginScreen').style.display='none';
+    document.getElementById('loginMsg').textContent='';
+    applyRoleAccess();
+  }else{
+    document.getElementById('loginMsg').textContent='Wrong username or password';
+  }
+}
+function logoutERP(){
+  localStorage.removeItem('bb_login');
+  localStorage.removeItem('bb_current_user');
+  localStorage.removeItem('bb_current_role');
+  document.getElementById('loginScreen').style.display='flex';
+  document.getElementById('loginPass').value='';
+}
+function showSecurity(){
+  if(currentRole()!=='Admin'){alert('Admin access required.');return}
+  document.getElementById('securityPanel').style.display='block';
+  renderUsers();
+}
+function hideSecurity(){document.getElementById('securityPanel').style.display='none'}
+function renderUsers(){
+  const users=getUsers(), el=document.getElementById('userTable');
+  let h='<table><tr><th>Username</th><th>Role</th><th>Action</th></tr>';
+  Object.keys(users).forEach(u=>{
+    h+=`<tr><td>${u}</td><td>${users[u].role}</td><td>${u==='admin'?'-':`<button class="btn gray" onclick="deleteUser('${u}')">Delete</button>`}</td></tr>`;
+  });
+  el.innerHTML=h+'</table>';
+}
+function addUser(){
+  if(currentRole()!=='Admin'){alert('Admin access required.');return}
+  const u=document.getElementById('newUsername').value.trim();
+  const p=document.getElementById('newPassword').value;
+  const r=document.getElementById('newRole').value;
+  if(!u||!p){alert('Enter username and password.');return}
+  const users=getUsers();
+  if(users[u]){alert('Username already exists.');return}
+  users[u]={password:p,role:r}; saveUsers(users); renderUsers();
+  document.getElementById('newUsername').value=''; document.getElementById('newPassword').value='';
+  alert('User added successfully.');
+}
+function deleteUser(u){
+  if(currentRole()!=='Admin') return;
+  if(!confirm('Delete user '+u+'?')) return;
+  const users=getUsers(); delete users[u]; saveUsers(users); renderUsers();
+}
+function changePassword(){
+  const u=currentUser(), oldp=document.getElementById('oldPassword').value, newp=document.getElementById('changePasswordNew').value;
+  const users=getUsers();
+  if(!users[u] || users[u].password!==oldp){alert('Current password is incorrect.');return}
+  if(!newp){alert('Enter a new password.');return}
+  users[u].password=newp; saveUsers(users);
+  document.getElementById('oldPassword').value=''; document.getElementById('changePasswordNew').value='';
+  alert('Password changed successfully.');
+}
+function exportBackup(){
+  if(currentRole()!=='Admin'){alert('Admin access required.');return}
+  const {jsPDF}=window.jspdf||{};
+  if(!jsPDF){alert('PDF library could not be loaded. Please check internet connection once and try again.');return}
+  const donors=JSON.parse(localStorage.getItem('bb_donors')||'[]');
+  const bags=JSON.parse(localStorage.getItem('bb_bags')||'[]');
+  const users=getUsers();
+  const doc=new jsPDF({unit:'mm',format:'a4'});
+  let y=15;
+  const line=(text,size=9,bold=false)=>{
+    if(y>282){doc.addPage();y=15}
+    doc.setFont('helvetica',bold?'bold':'normal');doc.setFontSize(size);
+    doc.text(String(text).slice(0,115),14,y);y+=5;
+  };
+  line('BLOOD BANK ERP - DATABASE BACKUP',16,true);
+  line('Generated: '+new Date().toLocaleString(),9,false); y+=3;
+  line('DONORS',12,true);
+  if(!donors.length) line('No donor records.');
+  donors.forEach((d,i)=>line(`${i+1}. ${d.id||'-'} | ${d.name||'-'} | ${d.age||'-'} | ${d.gender||'-'} | ${d.group||'-'}${d.rh==='Positive'?'+':'-'} | ${d.mobile||'-'} | ${fmt(d.date)}`));
+  y+=3; line('BLOOD / COLLECTION RECORDS',12,true);
+  if(!bags.length) line('No blood records.');
+  bags.forEach((b,i)=>line(`${i+1}. Bag: ${b.bag||'-'} | Bill: ${b.billNumber||'-'} | Patient: ${b.patientName||'-'} | Donor: ${b.donorName||'-'} | Blood: ${b.group||'-'}${b.rh==='Positive'?'+':'-'} | ${b.component||'-'} | Status: ${b.status||'-'} | Collection: ${fmt(b.collection)} | Expiry: ${fmt(b.expiry)} | Delivery: ${fmt(b.deliveryDate)}`));
+  y+=3; line('USER ACCOUNTS',12,true);
+  Object.keys(users).forEach((u,i)=>line(`${i+1}. ${u} | Role: ${users[u].role}`));
+  doc.save('blood_bank_backup_'+new Date().toISOString().slice(0,10)+'.pdf');
+}
+function restoreBackup(file){
+  if(currentRole()!=='Admin'){alert('Admin access required.');return}
+  if(!file)return;
+  const reader=new FileReader();
+  reader.onload=function(){
+    try{
+      const b=JSON.parse(reader.result);
+      if(!Array.isArray(b.donors)||!Array.isArray(b.bags)){throw new Error('Invalid backup')}
+      localStorage.setItem('bb_donors',JSON.stringify(b.donors));
+      localStorage.setItem('bb_bags',JSON.stringify(b.bags));
+      if(b.users && typeof b.users==='object') localStorage.setItem('bb_users',JSON.stringify(b.users));
+      alert('Backup restored successfully. The page will reload.');
+      location.reload();
+    }catch(e){alert('Invalid backup file.')}
+  };
+  reader.readAsText(file);
+}
+function initializeSecurity(){
+  if(!localStorage.getItem('bb_users')) saveUsers(defaultUsers);
+  if(localStorage.getItem('bb_login')==='yes'){
+    document.getElementById('loginScreen').style.display='none';
+    applyRoleAccess();
+  }
+}
+
+function legacyLoginERP(){let u=document.getElementById('loginUser').value;let p=document.getElementById('loginPass').value;if(u==='admin'&&p==='admin123'){localStorage.setItem('bb_login','yes');document.getElementById('loginScreen').style.display='none'}else{document.getElementById('loginMsg').textContent='Wrong username or password'}}
+function logoutERP(){localStorage.removeItem('bb_login');document.getElementById('loginScreen').style.display='flex';document.getElementById('loginPass').value=''}
+if(localStorage.getItem('bb_login')==='yes'){document.addEventListener('DOMContentLoaded',()=>document.getElementById('loginScreen').style.display='none')}
+</script>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:#f3f4f6;color:#222}
+.sidebar{position:fixed;left:0;top:0;bottom:0;width:220px;background:#7f0000;color:#fff;padding:20px}
+.brand{font-size:20px;font-weight:700;margin-bottom:25px}.brand small{display:block;font-size:11px;margin-top:5px;font-weight:400}
+.nav button{width:100%;padding:11px;margin:3px 0;border:0;border-radius:6px;background:transparent;color:#fff;text-align:left;cursor:pointer}
+.nav button.active,.nav button:hover{background:#a80000}
+.main{margin-left:220px;padding:24px}.top{display:flex;justify-content:space-between;margin-bottom:18px}.top h1{margin:0;font-size:24px}
+.page{display:none}.page.active{display:block}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.card,.panel{background:#fff;border-radius:9px;padding:18px;box-shadow:0 1px 5px #0001}.card h3{margin:0;font-size:12px;color:#777}.card strong{font-size:28px;display:block;margin-top:8px}
+.panel{margin-top:18px}.panel h2{font-size:18px;margin:0 0 15px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.field label{display:block;font-size:12px;font-weight:700;margin-bottom:5px}.field input,.field select{width:100%;padding:10px;border:1px solid #ccc;border-radius:6px;font-size:14px}
+.actions{display:flex;gap:8px;margin-top:16px}.btn{border:0;border-radius:6px;padding:10px 15px;background:#800000;color:#fff;font-weight:700;cursor:pointer}.btn.green{background:#087f5b}.btn.gray{background:#444}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:9px;border-bottom:1px solid #e5e5e5;text-align:left}th{background:#fafafa}.empty{text-align:center;color:#999;padding:25px}
+.label-wrap{display:flex}.label-preview{width:3in;height:3in;background:#fff;border:1.5px solid #111;padding:6px;color:#111;overflow:hidden}
+.barcode{text-align:center;height:30px}.barcode svg{max-width:100%;height:29px}.bag{text-align:center;font-weight:700;font-size:16px;line-height:17px}
+.group{text-align:center;font-weight:800;font-size:56px;line-height:52px}.rh{text-align:center;font-weight:800;font-size:21px;line-height:22px;margin-bottom:2px}
+.label-preview hr{border:0;border-top:1px solid #111;margin:3px 0}.info-box{border:1.5px solid #111}.info-row{display:flex;justify-content:space-between;gap:5px;padding:2px 4px;border-bottom:1px solid #999;font-size:13px;line-height:15px;min-height:18px}.info-row:last-child{border-bottom:0}.info-row span{font-weight:700;white-space:nowrap}.info-row strong{text-align:right;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note{font-size:12px;color:#777;margin-top:6px}
+@media(max-width:900px){.sidebar{width:170px}.main{margin-left:170px}.cards{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr 1fr}}
+@media print{body *{visibility:hidden!important}.label-preview,.label-preview *{visibility:visible!important}.label-preview{position:absolute;left:0;top:0;margin:0;width:3in;height:3in}}
+
+#loginScreen{position:fixed;inset:0;background:#f3f4f6;display:flex;align-items:center;justify-content:center;z-index:9999}.login-box{background:#fff;padding:30px;border-radius:10px;box-shadow:0 2px 10px #0002;width:330px;text-align:center}.login-box h2{color:#7f0000}.login-box input{width:100%;padding:12px;margin:8px 0;border:1px solid #ccc;border-radius:6px;font-size:15px}.logout{float:right;margin-left:10px}
+</style>
+</head>
+<body>
+<div id="loginScreen"><div class="login-box"><h2>🩸 Blood Bank ERP</h2><input id="loginUser" placeholder="Username"><input id="loginPass" type="password" placeholder="Password"><button class="btn" onclick="loginERP()">LOGIN</button><p id="loginMsg" style="color:red"></p></div></div>
+
+<aside class="sidebar">
+<div class="brand">🩸 Blood Bank ERP<small>Hospital Management System</small></div>
+<div class="nav">
+<button class="active" onclick="showPage('dashboard',this)">Dashboard</button>
+<button onclick="showPage('donors',this)">Donors</button>
+<button onclick="showPage('collection',this)">Blood Collection</button>
+<button onclick="showPage('inventory',this)">Inventory</button>
+<button onclick="showPage('label',this)">Label Generator</button>
+</div>
+</aside>
+
+<main class="main">
+<div class="top"><h1 id="pageTitle">Dashboard</h1><div><span id="loggedUser" style="margin-right:10px;font-weight:700"></span><button id="securityBtn" class="btn gray" onclick="showSecurity()">Security / Backup</button> <button class="btn gray logout" onclick="logoutERP()">Logout</button><span id="clock"></span></div></div>
+
+
+<section id="securityPanel" class="panel" style="display:none;position:fixed;z-index:9000;top:70px;right:24px;width:min(760px,calc(100vw - 40px));max-height:80vh;overflow:auto">
+  <div style="display:flex;justify-content:space-between;align-items:center">
+    <h2>Security & Backup</h2><button class="btn gray" onclick="hideSecurity()">Close</button>
+  </div>
+  <div class="grid">
+    <div class="field"><label>Current Password</label><input id="oldPassword" type="password"></div>
+    <div class="field"><label>New Password</label><input id="changePasswordNew" type="password"></div>
+    <div class="field"><label>&nbsp;</label><button class="btn" onclick="changePassword()">Change My Password</button></div>
+  </div>
+  <hr style="margin:18px 0;border:0;border-top:1px solid #ddd">
+  <h3>Add User</h3>
+  <div class="grid">
+    <div class="field"><label>Username</label><input id="newUsername"></div>
+    <div class="field"><label>Password</label><input id="newPassword" type="password"></div>
+    <div class="field"><label>Role</label><select id="newRole"><option>Staff</option><option>Admin</option></select></div>
+  </div>
+  <div class="actions"><button class="btn" onclick="addUser()">Add User</button></div>
+  <div class="panel"><h3>Users</h3><div id="userTable"></div></div>
+  <hr style="margin:18px 0;border:0;border-top:1px solid #ddd">
+  <h3>Database Backup</h3>
+  <div class="actions">
+    <button class="btn green" onclick="exportBackup()">Download PDF Backup</button>
+    <label class="btn gray" style="display:inline-block">Restore Data <input type="file" accept=".json" style="display:none" onchange="restoreBackup(this.files[0])"></label>
+  </div>
+  <div class="note">PDF backup contains donors, blood collection/inventory records, delivery status, and user accounts. Restore Data accepts a previous JSON data backup.</div>
+</section>
+
+<section id="dashboard" class="page active">
+<div class="cards">
+<div class="card"><h3>TOTAL DONORS</h3><strong id="statDonors">0</strong></div>
+<div class="card"><h3>BLOOD BAGS</h3><strong id="statBags">0</strong></div>
+<div class="card"><h3>AVAILABLE UNITS</h3><strong id="statAvailable">0</strong></div>
+<div class="card"><h3>EXPIRING SOON</h3><strong id="statExpiring">0</strong></div><div class="card"><h3>DELIVERED BAGS</h3><strong id="statDelivered">0</strong></div>
+</div>
+
+<div class="panel">
+  <h2>Blood Delivery</h2>
+  <div class="grid">
+    <div class="field">
+      <label>Search / Enter Bag Number</label>
+      <input id="deliveryBagNo" placeholder="Enter Bag Number">
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn green" onclick="deliverBag()">Mark as Delivered</button>
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn gray" onclick="searchDelivery()">Search Bag</button>
+    </div>
+  </div>
+  <div id="deliveryResult" class="note" style="font-size:14px;margin-top:12px"></div>
+</div>
+
+<div class="panel"><h2>Blood Group Stock</h2><div id="stockTable"></div></div>
+<div class="panel"><h2>Recent Collections</h2><div id="recentTable"></div></div>
+</section>
+
+<section id="donors" class="page">
+<div class="panel"><h2>Donor Registration</h2>
+<div class="grid">
+<div class="field"><label>Donor ID</label><input id="donorId" readonly></div>
+<div class="field"><label>Donor Name</label><input id="donorName"></div>
+<div class="field"><label>Age</label><input id="donorAge" type="number"></div>
+<div class="field"><label>Gender</label><select id="donorGender"><option>Male</option><option>Female</option><option>Other</option></select></div>
+<div class="field"><label>Mobile</label><input id="donorMobile"></div>
+<div class="field"><label>Blood Group</label><select id="donorGroup"><option>A</option><option>B</option><option>AB</option><option>O</option></select></div>
+<div class="field"><label>Rh</label><select id="donorRh"><option>Positive</option><option>Negative</option></select></div>
+<div class="field"><label>Registration Date</label><input id="donorDate" type="date"></div>
+</div>
+<div class="actions"><button class="btn" onclick="saveDonor()">Save Donor</button><button class="btn gray" onclick="clearDonor()">Clear</button></div>
+</div>
+<div class="panel"><h2>Donor List</h2><div id="donorTable"></div></div>
+</section>
+
+<section id="collection" class="page">
+<div class="panel"><h2>Blood Collection</h2>
+<div class="grid">
+<div class="field"><label>Bag Number</label><input id="bagNo" placeholder="Enter bag number"></div>
+<div class="field"><label>Bill Number</label><input id="billNumber"></div>
+<div class="field"><label>Donor ID</label><input id="collectionDonor"></div>
+<div class="field"><label>Patient Name</label><input id="patientName"></div>
+<div class="field"><label>Donor Name</label><input id="collectionDonorName"></div>
+<div class="field"><label>Blood Group</label><select id="collectionGroup"><option>A</option><option>B</option><option>AB</option><option>O</option></select></div>
+<div class="field"><label>Rh</label><select id="collectionRh"><option>Positive</option><option>Negative</option></select></div>
+<div class="field"><label>Component</label><select id="component"><option>RCC</option><option>Whole Blood</option><option>FFP</option><option>Platelet Apheresis</option><option>Platelet Concentrate</option><option>Fresh Plasma</option><option>Cryoprecipitate</option></select></div>
+<div class="field"><label>Collection Date</label><input id="collectionDate" type="date"></div>
+<div class="field"><label>Expiry Date</label><input id="expiryDate" type="date"></div>
+<div class="field"><label>Cross-match</label><select id="crossMatch"><option>Compatible</option><option>Incompatible</option></select></div>
+</div>
+<div class="actions"><button class="btn" onclick="saveCollection()">Save Collection</button><button class="btn green" onclick="openLabelFromCollection()">Generate Label</button></div>
+</div>
+<div class="panel"><h2>Collection Records</h2><div id="collectionTable"></div></div>
+</section>
+
+<section id="inventory" class="page"><div class="panel"><h2>Blood Inventory</h2><div id="inventoryTable"></div></div></section>
+
+<section id="label" class="page">
+<div class="panel"><h2>3 × 3 inch Thermal Label</h2>
+<div class="grid">
+<div class="field"><label>Bag Number</label><input id="lBag"></div>
+<div class="field"><label>Bill Number</label><input id="lBillNumber"></div>
+<div class="field"><label>Patient Name</label><input id="lPatientName"></div>
+<div class="field"><label>Donor Name</label><input id="lDonorName"></div>
+<div class="field"><label>Blood Group</label><select id="lGroup"><option>A</option><option>B</option><option>AB</option><option>O</option></select></div>
+<div class="field"><label>Rh</label><select id="lRh"><option>Positive</option><option>Negative</option></select></div>
+<div class="field"><label>Component</label><select id="lComponent"><option>RCC</option><option>Whole Blood</option><option>FFP</option><option>Platelet Apheresis</option><option>Platelet Concentrate</option><option>Fresh Plasma</option><option>Cryoprecipitate</option></select></div>
+<div class="field"><label>Collection Date</label><input id="lCollection" type="date"></div>
+<div class="field"><label>Expiry Date</label><input id="lExpiry" type="date"></div>
+<div class="field"><label>Cross-match</label><select id="lCrossMatch"><option>Compatible</option><option>Incompatible</option></select></div>
+</div>
+<div class="actions"><button class="btn" onclick="generateLabel()">Preview Label</button><button class="btn green" onclick="window.print()">Print 3×3 Label</button></div>
+</div>
+
+<div class="panel"><div class="label-wrap"><div class="label-preview">
+<div class="barcode"><svg id="barcode"></svg></div>
+<div class="bag" id="pBag">Bag No:</div>
+<div class="group" id="pGroup">AB</div>
+<div class="rh" id="pRh">POSITIVE</div>
+<hr>
+<div class="info-box">
+<div class="info-row"><span>Patient Name:</span><strong id="pPatientName">-</strong></div>
+<div class="info-row"><span>Donor Name:</span><strong id="pDonorName">-</strong></div>
+<div class="info-row"><span>Bill Number:</span><strong id="pBillNumber">-</strong></div>
+<div class="info-row"><span>COMPONENT:</span><strong id="pComponent">RED BLOOD CELLS</strong></div>
+<div class="info-row"><span>Collection Date:</span><strong id="pCollection">-</strong></div>
+<div class="info-row"><span>Expiry Date:</span><strong id="pExpiry">-</strong></div>
+<div class="info-row"><span>Cross-match:</span><strong id="pCrossMatch">Compatible</strong></div>
+</div>
+</div></div></div>
+</section>
+</main>
+
+<script>
+const donors=JSON.parse(localStorage.getItem('bb_donors')||'[]');
+const bags=JSON.parse(localStorage.getItem('bb_bags')||'[]');
+function saveData(){localStorage.setItem('bb_donors',JSON.stringify(donors));localStorage.setItem('bb_bags',JSON.stringify(bags))}
+function nextDonor(){return 'D-'+String(donors.length+1).padStart(6,'0')}
+function nextBag(){return 'BB-'+new Date().getFullYear()+'-'+String(bags.length+1).padStart(6,'0')}
+function fmt(v){if(!v)return '-';return new Date(v+'T00:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}).toUpperCase()}
+function showPage(id,btn){document.querySelectorAll('.page').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active');document.querySelectorAll('.nav button').forEach(x=>x.classList.remove('active'));btn.classList.add('active');document.getElementById('pageTitle').textContent=btn.textContent}
+function clearDonor(){document.getElementById('donorId').value=nextDonor();document.getElementById('donorName').value='';document.getElementById('donorAge').value='';document.getElementById('donorMobile').value='';document.getElementById('donorDate').value=new Date().toISOString().slice(0,10)}
+function saveDonor(){const name=document.getElementById('donorName').value.trim();if(!name){alert('Please enter donor name.');return}donors.push({id:document.getElementById('donorId').value,name,age:document.getElementById('donorAge').value,gender:document.getElementById('donorGender').value,mobile:document.getElementById('donorMobile').value,group:document.getElementById('donorGroup').value,rh:document.getElementById('donorRh').value,date:document.getElementById('donorDate').value});saveData();clearDonor();render();alert('Donor saved successfully.')}
+function saveCollection(){const bag=document.getElementById('bagNo').value.trim();const collection=document.getElementById('collectionDate').value;const expiry=document.getElementById('expiryDate').value;if(!bag){alert('Please enter Bag Number.');return}if(bags.some(x=>String(x.bag).toLowerCase()===bag.toLowerCase())){alert('This Bag Number already exists.');return}if(!collection||!expiry){alert('Please enter Collection Date and Expiry Date.');return}bags.push({bag,billNumber:document.getElementById('billNumber').value,donor:document.getElementById('collectionDonor').value,patientName:document.getElementById('patientName').value,donorName:document.getElementById('collectionDonorName').value,group:document.getElementById('collectionGroup').value,rh:document.getElementById('collectionRh').value,component:document.getElementById('component').value,collection,expiry,crossMatch:document.getElementById('crossMatch').value,status:'Available'});saveData();render();openLabelFromCollection();alert('Blood collection saved successfully.')}
+function generateLabel(){const bag=document.getElementById('lBag').value||'Bag No:';document.getElementById('pBag').textContent=bag;document.getElementById('pPatientName').textContent=document.getElementById('lPatientName').value||'-';document.getElementById('pDonorName').textContent=document.getElementById('lDonorName').value||'-';document.getElementById('pBillNumber').textContent=document.getElementById('lBillNumber').value||'-';document.getElementById('pGroup').textContent=document.getElementById('lGroup').value;document.getElementById('pRh').textContent=document.getElementById('lRh').value.toUpperCase();document.getElementById('pComponent').textContent=document.getElementById('lComponent').value;document.getElementById('pCollection').textContent=fmt(document.getElementById('lCollection').value);document.getElementById('pExpiry').textContent=fmt(document.getElementById('lExpiry').value);document.getElementById('pCrossMatch').textContent=document.getElementById('lCrossMatch').value;if(window.JsBarcode){JsBarcode('#barcode',bag,{format:'CODE128',width:1.1,height:27,displayValue:false,margin:0})}}
+function openLabelFromCollection(){document.querySelectorAll('.nav button')[4].click();document.getElementById('lBag').value=document.getElementById('bagNo').value;document.getElementById('lBillNumber').value=document.getElementById('billNumber').value;document.getElementById('lPatientName').value=document.getElementById('patientName').value;document.getElementById('lDonorName').value=document.getElementById('collectionDonorName').value;document.getElementById('lGroup').value=document.getElementById('collectionGroup').value;document.getElementById('lRh').value=document.getElementById('collectionRh').value;document.getElementById('lComponent').value=document.getElementById('component').value;document.getElementById('lCollection').value=document.getElementById('collectionDate').value;document.getElementById('lExpiry').value=document.getElementById('expiryDate').value;document.getElementById('lCrossMatch').value=document.getElementById('crossMatch').value;generateLabel()}
+
+function deliverBag(){
+  const bagNo=document.getElementById('deliveryBagNo').value.trim();
+  if(!bagNo){alert('Please enter Bag Number.');return}
+  const item=bags.find(x=>String(x.bag).toLowerCase()===bagNo.toLowerCase());
+  if(!item){document.getElementById('deliveryResult').textContent='Bag not found.';return}
+  if(item.status==='Delivered'){document.getElementById('deliveryResult').textContent='This bag has already been delivered.';return}
+  if(item.status!=='Available'){document.getElementById('deliveryResult').textContent='This bag is not available for delivery. Current status: '+item.status;return}
+  item.status='Delivered';
+  item.deliveryDate=new Date().toISOString().slice(0,10);
+  saveData(); render();
+  document.getElementById('deliveryResult').innerHTML='<b>Delivered:</b> '+item.bag+' | Blood: '+item.group+(item.rh==='Positive'?'+':'-')+' | Component: '+item.component+' | Date: '+fmt(item.deliveryDate);
+}
+function searchDelivery(){
+  const bagNo=document.getElementById('deliveryBagNo').value.trim();
+  if(!bagNo){alert('Please enter Bag Number.');return}
+  const item=bags.find(x=>String(x.bag).toLowerCase()===bagNo.toLowerCase());
+  const el=document.getElementById('deliveryResult');
+  if(!item){el.textContent='Bag not found.';return}
+  if(item.status==='Delivered'){
+    el.innerHTML='<b>Status: DELIVERED</b> | Bag: '+item.bag+' | Blood: '+item.group+(item.rh==='Positive'?'+':'-')+' | Component: '+item.component+' | Delivery Date: '+fmt(item.deliveryDate);
+  }else{
+    el.innerHTML='<b>Status: '+item.status.toUpperCase()+'</b> | Bag: '+item.bag+' | Blood: '+item.group+(item.rh==='Positive'?'+':'-')+' | Component: '+item.component;
+  }
+}
+
+function render(){document.getElementById('statDonors').textContent=donors.length;document.getElementById('statBags').textContent=bags.length;document.getElementById('statAvailable').textContent=bags.filter(x=>x.status==='Available').length;document.getElementById('statDelivered').textContent=bags.filter(x=>x.status==='Delivered').length;const future=new Date();future.setDate(future.getDate()+30);document.getElementById('statExpiring').textContent=bags.filter(x=>x.status==='Available'&&x.expiry&&new Date(x.expiry+'T23:59:59')<=future).length;
+let h='<table><tr><th>Blood Group</th><th>Positive</th><th>Negative</th><th>Total</th></tr>';['A','B','AB','O'].forEach(g=>{let p=bags.filter(x=>x.group===g&&x.rh==='Positive'&&x.status==='Available').length,n=bags.filter(x=>x.group===g&&x.rh==='Negative'&&x.status==='Available').length;h+=`<tr><td>${g}</td><td>${p}</td><td>${n}</td><td>${p+n}</td></tr>`});document.getElementById('stockTable').innerHTML=h+'</table>';
+if(!donors.length)document.getElementById('donorTable').innerHTML='<div class="empty">No donors registered.</div>';else{h='<table><tr><th>ID</th><th>Name</th><th>Age</th><th>Blood</th><th>Mobile</th><th>Date</th></tr>';donors.forEach(x=>h+=`<tr><td>${x.id}</td><td>${x.name}</td><td>${x.age||'-'}</td><td>${x.group}${x.rh==='Positive'?'+':'-'}</td><td>${x.mobile||'-'}</td><td>${fmt(x.date)}</td></tr>`);document.getElementById('donorTable').innerHTML=h+'</table>'}
+if(!bags.length){document.getElementById('collectionTable').innerHTML='<div class="empty">No collection records.</div>';document.getElementById('inventoryTable').innerHTML='<div class="empty">No inventory records.</div>';document.getElementById('recentTable').innerHTML='<div class="empty">No collection records.</div>'}else{h='<table><tr><th>Bag</th><th>Bill</th><th>Patient</th><th>Donor</th><th>Blood</th><th>Component</th><th>Collection</th><th>Expiry</th><th>Cross-match</th><th>Status</th><th>Delivery Date</th></tr>';bags.slice().reverse().forEach(x=>h+=`<tr><td>${x.bag}</td><td>${x.billNumber||'-'}</td><td>${x.patientName||'-'}</td><td>${x.donorName||'-'}</td><td>${x.group}${x.rh==='Positive'?'+':'-'}</td><td>${x.component}</td><td>${fmt(x.collection)}</td><td>${fmt(x.expiry)}</td><td>${x.crossMatch||'-'}</td><td>${x.status}</td><td>${fmt(x.deliveryDate)}</td></tr>`);document.getElementById('collectionTable').innerHTML=h+'</table>';document.getElementById('inventoryTable').innerHTML=h+'</table>';document.getElementById('recentTable').innerHTML=h+'</table>'}}
+function init(){initializeSecurity();const t=new Date().toISOString().slice(0,10);document.getElementById('donorId').value=nextDonor();document.getElementById('donorDate').value=t;document.getElementById('bagNo').value='Bag No:';document.getElementById('collectionDate').value=t;document.getElementById('lBag').value='Bag No:';document.getElementById('lCollection').value=t;setInterval(()=>document.getElementById('clock').textContent=new Date().toLocaleString(),1000);render();generateLabel()}
+init();
+</script>
+</body>
+</html>
